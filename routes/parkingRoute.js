@@ -1,7 +1,9 @@
 const express = require('express');
 const router = express.Router();
+const { requireAdmin } = require('../middlewares/auth');
 const mongoose = require('mongoose');
 const Parking = require('../models/Parking');
+const Reservation = require('../models/Reservation');
 const upload = require('../upload'); // multer pour gestion image
 
 // Helper : vérifier validité ObjectId
@@ -10,7 +12,7 @@ function isValidObjectId(id) {
 }
 
 // Créer un parking avec image
-router.post('/', upload.single('image'), async (req, res) => {
+router.post('/', requireAdmin, upload.single('image'), async (req, res) => {
   try {
     const parkingData = {
       ...req.body,
@@ -25,11 +27,23 @@ router.post('/', upload.single('image'), async (req, res) => {
   }
 });
 
-// Obtenir tous les parkings
+// Obtenir tous les parkings, avec les places non réservées en ce moment
 router.get('/', async (req, res) => {
   try {
-    const parkings = await Parking.find();
-    res.json(parkings);
+    const now = new Date();
+    const [parkings, reservations] = await Promise.all([
+      Parking.find().lean(),
+      Reservation.aggregate([
+        { $match: { status: 'active', startTime: { $lte: now }, endTime: { $gt: now } } },
+        { $group: { _id: '$parking', count: { $sum: 1 } } }
+      ])
+    ]);
+    const reservedByParking = new Map(reservations.map(({ _id, count }) => [String(_id), count]));
+
+    res.json(parkings.map((parking) => ({
+      ...parking,
+      availableSpots: Math.max(0, parking.capacity - (reservedByParking.get(String(parking._id)) ?? 0))
+    })));
   } catch (error) {
     res.status(500).json({ error: 'Erreur lors de la récupération des parkings' });
   }
@@ -74,7 +88,7 @@ router.get('/:id/space', async (req, res) => {
 });
 
 // Mettre à jour un parking
-router.patch('/:id', async (req, res) => {
+router.patch('/:id', requireAdmin, async (req, res) => {
   const id = req.params.id;
   if (!isValidObjectId(id)) {
     return res.status(400).json({ error: 'ID de parking invalide' });
@@ -91,7 +105,7 @@ router.patch('/:id', async (req, res) => {
 });
 
 // Supprimer un parking
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requireAdmin, async (req, res) => {
   const id = req.params.id;
   if (!isValidObjectId(id)) {
     return res.status(400).json({ error: 'ID de parking invalide' });

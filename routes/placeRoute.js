@@ -18,7 +18,7 @@ router.get('/', async (req, res) => {
 router.get('/by-parking/:id', async (req, res) => {
   try {
     // Vérifier si l'id parking est un ObjectId valide
-    if (!Parking.exists({ _id: req.params.id })) {
+    if (!await Parking.exists({ _id: req.params.id })) {
       return res.status(404).json({ error: 'Parking not found' });
     }
 

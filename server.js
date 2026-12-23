@@ -1,6 +1,7 @@
 // ─────────────────────────────────────────────
 // 1. Dépendances
 // ─────────────────────────────────────────────
+require('dotenv/config');
 const express      = require('express');
 const http         = require('http');
 const mongoose     = require('mongoose');
@@ -20,6 +21,11 @@ const sensorRoutes      = require('./routes/sensorRoute');   // Entrée / sortie
 const placeRoutes       = require('./routes/placeRoute');    // ➕ / 🔍 places
 
 const Place = require('./models/Place');
+const { verifyToken, authenticate, requireAdmin, requireSensorKey } = require('./middlewares/auth');
+
+if (!process.env.JWT_SECRET) {
+  throw new Error('JWT_SECRET est obligatoire : copiez .env.example vers .env et renseignez-la.');
+}
 
 // ─────────────────────────────────────────────
 // 2. Initialisation Express + HTTP + Socket.io
@@ -27,41 +33,50 @@ const Place = require('./models/Place');
 const app    = express();
 const server = http.createServer(app);
 const io     = new Server(server, {
-  cors: { origin: '*', methods: ['GET', 'POST', 'PUT', 'DELETE'] }
+  cors: { origin: process.env.CORS_ORIGIN, methods: ['GET', 'POST', 'PUT', 'DELETE'] }
 });
 app.set('io', io); // rendre l'instance io accessible dans req.app.get('io')
 
 // ─────────────────────────────────────────────
 // 3. Middlewares
 // ─────────────────────────────────────────────
-app.use(cors());
+app.use(cors({ origin: process.env.CORS_ORIGIN }));
 app.use(bodyParser.json());
 app.use('/uploads', express.static('uploads'));
 
 // ─────────────────────────────────────────────
 // 4. Connexion MongoDB
 // ─────────────────────────────────────────────
-mongoose.connect('mongodb://localhost:27017/parkingDB', {
-  useNewUrlParser: true,
-  useUnifiedTopology: true
-})
+// Neutralise les opérateurs MongoDB ($ne, $gt…) envoyés dans les requêtes
+mongoose.set('sanitizeFilter', true);
+mongoose.connect(process.env.MONGO_URI)
 .then(() => console.log('✅ MongoDB connecté'))
 .catch((err) => console.error('❌ Connexion MongoDB échouée', err));
 
 // ─────────────────────────────────────────────
 // 5. Routes REST
 // ─────────────────────────────────────────────
-app.use('/api/parking',     parkingRoutes);
+app.use('/api/parking',     authenticate, parkingRoutes);
 app.use('/api/auth',        authRoutes);
-app.use('/api/car',         carRoutes);
-app.use('/api/reservation', reservationRoutes);
-app.use('/api/dashboard',   dashboardRoutes);
-app.use('/api/sensor',      sensorRoutes);
-app.use('/api/place',       placeRoutes);
+app.use('/api/car',         authenticate, carRoutes);
+app.use('/api/reservation', authenticate, reservationRoutes);
+app.use('/api/dashboard',   authenticate, requireAdmin, dashboardRoutes);
+app.use('/api/sensor',      requireSensorKey, sensorRoutes);
+app.use('/api/place',       authenticate, requireAdmin, placeRoutes);
 
 // ─────────────────────────────────────────────
 // 6. WebSocket (Socket.io)
 // ─────────────────────────────────────────────
+io.use((socket, next) => {
+  try {
+    // Les événements contiennent des plaques d'immatriculation
+    const { role } = verifyToken(socket.handshake.auth.token);
+    next(role === 'admin' ? undefined : new Error('Accès réservé aux administrateurs'));
+  } catch {
+    next(new Error('Authentification requise'));
+  }
+});
+
 io.on('connection', (socket) => {
   console.log('🟢 Client WebSocket connecté');
   socket.on('disconnect', () => console.log('🔴 Client WebSocket déconnecté'));
