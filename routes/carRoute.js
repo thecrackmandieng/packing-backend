@@ -1,12 +1,13 @@
 const express = require('express');
 const router = express.Router();
+const { requireAdmin } = require('../middlewares/auth');
 const Car = require('../models/Car');
 const Parking = require('../models/Parking');
 
 // Enregistrer une voiture dans un parking
 router.post('/register', async (req, res) => {
   try {
-    const { licensePlate, brand, model, owner, parkingId } = req.body;
+    const { licensePlate, brand, model, parkingId } = req.body;
 
     // Vérifier si le parking existe et a de la capacité
     const parking = await Parking.findById(parkingId);
@@ -19,7 +20,7 @@ router.post('/register', async (req, res) => {
     }
 
     // Créer une nouvelle voiture
-    const car = new Car({ licensePlate, brand, model, owner, parking: parkingId });
+    const car = new Car({ licensePlate, brand, model, owner: req.user.userId, parking: parkingId });
     await car.save();
 
     // Ajouter la voiture au parking
@@ -33,7 +34,7 @@ router.post('/register', async (req, res) => {
 });
 
 // Obtenir toutes les voitures
-router.get('/', async (req, res) => {
+router.get('/', requireAdmin, async (req, res) => {
   try {
     const cars = await Car.find().populate('owner', 'username').populate('parking', 'name');
     res.send(cars);
@@ -43,7 +44,7 @@ router.get('/', async (req, res) => {
 });
 
 // Supprimer une voiture d'un parking
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requireAdmin, async (req, res) => {
   try {
     const car = await Car.findByIdAndDelete(req.params.id);
     if (!car) {

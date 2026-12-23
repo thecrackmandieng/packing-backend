@@ -38,8 +38,11 @@ router.get('/weekly-reservations', async (req, res) => {
     const startOfWeek = new Date(now.setDate(now.getDate() - now.getDay()));
     startOfWeek.setHours(0, 0, 0, 0);
 
+    const endOfWeek = new Date(startOfWeek);
+    endOfWeek.setDate(endOfWeek.getDate() + 7);
+
     const weeklyReservations = await Reservation.aggregate([
-      { $match: { startTime: { $gte: startOfWeek } } },
+      { $match: { startTime: { $gte: startOfWeek, $lt: endOfWeek } } },
       { $group: { _id: { $dayOfWeek: "$startTime" }, count: { $sum: 1 } } },
       { $sort: { "_id": 1 } }
     ]);

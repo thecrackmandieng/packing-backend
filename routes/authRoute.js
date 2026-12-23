@@ -1,7 +1,6 @@
 const express = require('express');
 const router = express.Router();
 const User = require('../models/User');
-const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 
 // Inscription
@@ -11,6 +10,10 @@ router.post('/register', async (req, res) => {
 
     if (!nom || !prenom || !adresse || !email || !motDePasse) {
       return res.status(400).send({ error: 'Tous les champs sont requis' });
+    }
+
+    if (motDePasse.length < 8) {
+      return res.status(400).send({ error: 'Le mot de passe doit contenir au moins 8 caractères' });
     }
 
     const existingUser = await User.findOne({ email });
@@ -39,10 +42,12 @@ router.post('/login', async (req, res) => {
       return res.status(401).send({ error: 'Login failed! Check authentication credentials' });
     }
 
-    const token = jwt.sign({ userId: user._id }, 'your_jwt_secret', { expiresIn: '1h' });
+    const token = jwt.sign({ userId: user._id, role: user.role }, process.env.JWT_SECRET, { expiresIn: '1h' });
     res.send({
       token,
-      role: user.role // Inclure le rôle de l'utilisateur dans la réponse
+      role: user.role,
+      prenom: user.prenom,
+      nom: user.nom
     });
   } catch (error) {
     res.status(400).send(error);

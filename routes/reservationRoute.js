@@ -1,36 +1,41 @@
 const express = require('express');
 const router = express.Router();
+const { requireAdmin } = require('../middlewares/auth');
 const Reservation = require('../models/Reservation');
 const Parking = require('../models/Parking');
 
 // ✅ Créer une réservation
 router.post('/', async (req, res) => {
   try {
-    const { user, parkingId, car, startTime, endTime } = req.body;
+    const { parkingId, car } = req.body;
+    const startTime = new Date(req.body.startTime);
+    const endTime = new Date(req.body.endTime);
+
+    if (!(startTime < endTime) || endTime <= new Date()) {
+      return res.status(400).json({ error: 'Créneau invalide' });
+    }
 
     const parking = await Parking.findById(parkingId);
     if (!parking) {
       return res.status(404).json({ error: 'Parking not found' });
     }
 
-    if (parking.availableSpots <= 0) {
-      return res.status(400).json({ error: 'Parking is full' });
+    // Réservations actives qui chevauchent le créneau demandé
+    const [overlap] = await Reservation.aggregate([
+      { $match: { parking: parking._id, status: 'active', startTime: { $lt: endTime }, endTime: { $gt: startTime } } },
+      { $count: 'total' }
+    ]);
+    if (overlap?.total >= parking.capacity) {
+      return res.status(409).json({ error: 'Parking complet sur ce créneau' });
     }
 
-    const reservationData = {
-      user,
+    const reservation = await Reservation.create({
+      user: req.user.userId,
       parking: parkingId,
+      car,
       startTime,
       endTime
-    };
-    if (car) reservationData.car = car;
-
-    const reservation = new Reservation(reservationData);
-    await reservation.save();
-
-    // Décrémente le nombre de places disponibles
-    parking.availableSpots -= 1;
-    await parking.save();
+    });
 
     res.status(201).json(reservation);
   } catch (error) {
@@ -39,11 +44,12 @@ router.post('/', async (req, res) => {
   }
 });
 
-// ✅ Obtenir toutes les réservations avec détails complets
+// ✅ Obtenir les réservations : toutes pour un administrateur, les siennes pour un client
 router.get('/', async (req, res) => {
   try {
-    const reservations = await Reservation.find()
-      .populate('user', 'nom prenom email telephone')
+    const reservations = await Reservation.find(req.user.role === 'admin' ? {} : { user: req.user.userId })
+      .sort({ startTime: -1 })
+      .populate('user', 'nom prenom email')
       .populate('parking', 'name')
       .populate('car', 'licensePlate');
     res.json(reservations);
@@ -57,8 +63,8 @@ router.get('/', async (req, res) => {
 // PATCH : Annuler une réservation
 router.patch('/:id/cancel', async (req, res) => {
   try {
-    const reservation = await Reservation.findByIdAndUpdate(
-      req.params.id,
+    const reservation = await Reservation.findOneAndUpdate(
+      { _id: req.params.id, ...(req.user.role !== 'admin' && { user: req.user.userId }) },
       { status: 'cancelled' },
       { new: true }
     );
@@ -66,9 +72,6 @@ router.patch('/:id/cancel', async (req, res) => {
     if (!reservation) {
       return res.status(404).json({ error: 'Réservation non trouvée' });
     }
-
-    // Incrémente le nombre de places disponibles
-    await Parking.findByIdAndUpdate(reservation.parking, { $inc: { availableSpots: 1 } });
 
     res.json(reservation);
   } catch (error) {
@@ -78,15 +81,12 @@ router.patch('/:id/cancel', async (req, res) => {
 });
 
 // DELETE : Supprimer une réservation
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requireAdmin, async (req, res) => {
   try {
     const deleted = await Reservation.findByIdAndDelete(req.params.id);
     if (!deleted) {
       return res.status(404).json({ error: 'Réservation non trouvée' });
     }
-
-    // Incrémente le nombre de places disponibles
-    await Parking.findByIdAndUpdate(deleted.parking, { $inc: { availableSpots: 1 } });
 
     res.json({ message: 'Réservation supprimée avec succès', reservation: deleted });
   } catch (error) {
